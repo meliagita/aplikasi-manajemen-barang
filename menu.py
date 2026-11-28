@@ -1,6 +1,6 @@
-from datetime import date
 import os
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+
 import mysql.connector
 from mysql.connector import Error as MySQLError
 import pandas as pd
@@ -13,17 +13,14 @@ DB_HOST = os.getenv("DB_HOST", "localhost")
 DB_PORT = int(os.getenv("DB_PORT", "3306"))
 DB_USER = os.getenv("DB_USER", "root")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "")
-DB_NAME = os.getenv("DB_NAME", "db_manajemen_barang")
-
+DB_NAME = os.getenv("DB_NAME", "db_pemesanan_makanan")
 DB_ERRORS = (MySQLError, PostgresError)
 
 
-def get_database_url() -> str | None:
-    """Mengambil connection string PostgreSQL/Supabase dari environment atau st.secrets."""
+def get_database_url():
     env_url = os.getenv("DATABASE_URL")
     if env_url and env_url.strip():
         return env_url.strip()
-
     try:
         if "DATABASE_URL" in st.secrets:
             val = str(st.secrets["DATABASE_URL"]).strip()
@@ -35,84 +32,62 @@ def get_database_url() -> str | None:
                 return val
     except Exception:
         pass
-
     return None
 
 
-def is_postgres() -> bool:
-    """Mengembalikan True jika aplikasi dikonfigurasi menggunakan PostgreSQL/Supabase."""
+def is_postgres():
     return get_database_url() is not None
 
 
-def get_connection(use_database: bool = True):
-    """Membuat koneksi ke Supabase (PostgreSQL) jika DATABASE_URL tersedia, atau MySQL Laragon."""
+def get_connection(use_database=True):
     db_url = get_database_url()
     if db_url:
         parsed = urlparse(db_url)
-        query_params = [
-            (k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True)
-            if k.lower() != "pgbouncer"
-        ]
-        if not any(k.lower() == "sslmode" for k, _ in query_params):
-            query_params.append(("sslmode", "require"))
-        clean_url = urlunparse(parsed._replace(query=urlencode(query_params)))
-        return psycopg2.connect(clean_url)
+        params = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k.lower() != "pgbouncer"]
+        if not any(k.lower() == "sslmode" for k, _ in params):
+            params.append(("sslmode", "require"))
+        return psycopg2.connect(urlunparse(parsed._replace(query=urlencode(params))))
 
-    config = {
-        "host": DB_HOST,
-        "port": DB_PORT,
-        "user": DB_USER,
-        "password": DB_PASSWORD,
-    }
+    config = {"host": DB_HOST, "port": DB_PORT, "user": DB_USER, "password": DB_PASSWORD}
     if use_database:
         config["database"] = DB_NAME
     return mysql.connector.connect(**config)
 
 
-def get_cursor(conn, dictionary: bool = False):
-    """Mengembalikan cursor yang sesuai untuk PostgreSQL atau MySQL."""
+def get_cursor(conn, dictionary=False):
     if is_postgres():
-        if dictionary:
-            return conn.cursor(cursor_factory=RealDictCursor)
-        return conn.cursor()
+        return conn.cursor(cursor_factory=RealDictCursor) if dictionary else conn.cursor()
     return conn.cursor(dictionary=dictionary)
 
 
-def init_database() -> None:
-    """Memastikan tabel users dan barang tersedia di Supabase (PostgreSQL) atau MySQL."""
+def init_database():
     if is_postgres():
         conn = get_connection()
         try:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
+            cur = conn.cursor()
+            cur.execute("""
                 CREATE TABLE IF NOT EXISTS users (
-                    id SERIAL PRIMARY KEY,
-                    nama VARCHAR(100) NOT NULL,
+                    id SERIAL PRIMARY KEY, nama VARCHAR(100) NOT NULL,
                     username VARCHAR(50) NOT NULL UNIQUE,
                     password VARCHAR(255) NOT NULL,
                     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
-                )
-                """
-            )
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS barang (
-                    id_barang SERIAL PRIMARY KEY,
-                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                    kode_barang VARCHAR(30) NOT NULL,
-                    nama_barang VARCHAR(120) NOT NULL,
+                )""")
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS pesanan (
+                    id_pesanan SERIAL PRIMARY KEY,
+                    user_id INTEGER NOT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    nama_pemesan VARCHAR(100) NOT NULL,
+                    menu_makanan VARCHAR(150) NOT NULL,
                     kategori VARCHAR(50) NOT NULL,
-                    jumlah INTEGER NOT NULL DEFAULT 0,
-                    satuan VARCHAR(30) NOT NULL,
-                    harga_satuan NUMERIC(15, 2) NOT NULL DEFAULT 0.00,
-                    kondisi VARCHAR(30) NOT NULL,
-                    tanggal_masuk DATE NOT NULL,
-                    keterangan TEXT,
-                    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
-                )
-                """
-            )
+                    jumlah INTEGER NOT NULL,
+                    harga_satuan NUMERIC(15,2) NOT NULL,
+                    total_harga NUMERIC(15,2) NOT NULL,
+                    metode_pembayaran VARCHAR(50) NOT NULL,
+                    status_pesanan VARCHAR(30) NOT NULL,
+                    alamat_pengiriman TEXT,
+                    catatan TEXT,
+                    tanggal_pesanan TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+                )""")
             conn.commit()
         finally:
             conn.close()
@@ -120,364 +95,206 @@ def init_database() -> None:
 
     conn = get_connection(use_database=False)
     try:
-        cursor = conn.cursor()
-        cursor.execute(
-            f"CREATE DATABASE IF NOT EXISTS `{DB_NAME}` "
-            "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-        )
-        cursor.execute(f"USE `{DB_NAME}`")
-        cursor.execute(
-            """
+        cur = conn.cursor()
+        cur.execute(f"CREATE DATABASE IF NOT EXISTS `{DB_NAME}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
+        cur.execute(f"USE `{DB_NAME}`")
+        cur.execute("""
             CREATE TABLE IF NOT EXISTS users (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                nama VARCHAR(100) NOT NULL,
-                username VARCHAR(50) NOT NULL UNIQUE,
-                password VARCHAR(255) NOT NULL,
+                id INT AUTO_INCREMENT PRIMARY KEY, nama VARCHAR(100) NOT NULL,
+                username VARCHAR(50) NOT NULL UNIQUE, password VARCHAR(255) NOT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-            """
-        )
-        cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS barang (
-                id_barang INT AUTO_INCREMENT PRIMARY KEY,
+            )""")
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS pesanan (
+                id_pesanan INT AUTO_INCREMENT PRIMARY KEY,
                 user_id INT NOT NULL,
-                kode_barang VARCHAR(30) NOT NULL,
-                nama_barang VARCHAR(120) NOT NULL,
+                nama_pemesan VARCHAR(100) NOT NULL,
+                menu_makanan VARCHAR(150) NOT NULL,
                 kategori VARCHAR(50) NOT NULL,
-                jumlah INT NOT NULL DEFAULT 0,
-                satuan VARCHAR(30) NOT NULL,
-                harga_satuan DECIMAL(15, 2) NOT NULL DEFAULT 0.00,
-                kondisi VARCHAR(30) NOT NULL,
-                tanggal_masuk DATE NOT NULL,
-                keterangan TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                CONSTRAINT fk_barang_user
-                    FOREIGN KEY (user_id) REFERENCES users(id)
-                    ON DELETE CASCADE
-            )
-            """
-        )
+                jumlah INT NOT NULL,
+                harga_satuan DECIMAL(15,2) NOT NULL,
+                total_harga DECIMAL(15,2) NOT NULL,
+                metode_pembayaran VARCHAR(50) NOT NULL,
+                status_pesanan VARCHAR(30) NOT NULL,
+                alamat_pengiriman TEXT,
+                catatan TEXT,
+                tanggal_pesanan TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                CONSTRAINT fk_pesanan_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )""")
         conn.commit()
     finally:
         conn.close()
 
 
-def get_barang_by_user(user_id: int) -> pd.DataFrame:
-    """Mengambil seluruh data barang milik pengguna yang sedang login dari database."""
+def get_pesanan_by_user(user_id):
     conn = get_connection()
     try:
-        cursor = get_cursor(conn, dictionary=True)
-        query = """
-            SELECT
-                id_barang,
-                kode_barang,
-                nama_barang,
-                kategori,
-                jumlah,
-                satuan,
-                harga_satuan,
-                kondisi,
-                tanggal_masuk,
-                keterangan
-            FROM barang
-            WHERE user_id = %s
-            ORDER BY id_barang DESC
-        """
-        cursor.execute(query, (user_id,))
-        rows = cursor.fetchall()
+        cur = get_cursor(conn, dictionary=True)
+        cur.execute("""
+            SELECT id_pesanan, nama_pemesan, menu_makanan, kategori, jumlah,
+                   harga_satuan, total_harga, metode_pembayaran, status_pesanan,
+                   alamat_pengiriman, catatan, tanggal_pesanan
+            FROM pesanan WHERE user_id = %s ORDER BY id_pesanan DESC
+        """, (user_id,))
+        rows = cur.fetchall()
         df = pd.DataFrame(rows)
         if not df.empty:
-            df["harga_satuan"] = pd.to_numeric(df["harga_satuan"], errors="coerce").fillna(0.0)
-            df["jumlah"] = pd.to_numeric(df["jumlah"], errors="coerce").fillna(0).astype(int)
+            df["harga_satuan"] = pd.to_numeric(df["harga_satuan"])
+            df["total_harga"] = pd.to_numeric(df["total_harga"])
+            df["jumlah"] = pd.to_numeric(df["jumlah"])
         return df
     finally:
         conn.close()
 
 
-def insert_barang(
-    user_id: int,
-    kode_barang: str,
-    nama_barang: str,
-    kategori: str,
-    jumlah: int,
-    satuan: str,
-    harga_satuan: float,
-    kondisi: str,
-    tanggal_masuk: date,
-    keterangan: str,
-) -> None:
-    """Menyimpan satu data barang baru ke tabel barang di database."""
+def insert_pesanan(user_id, nama_pemesan, menu_makanan, kategori, jumlah,
+                   harga_satuan, metode_pembayaran, status_pesanan,
+                   alamat_pengiriman, catatan):
     conn = get_connection()
     try:
-        cursor = conn.cursor()
-        query = """
-            INSERT INTO barang (
-                user_id,
-                kode_barang,
-                nama_barang,
-                kategori,
-                jumlah,
-                satuan,
-                harga_satuan,
-                kondisi,
-                tanggal_masuk,
-                keterangan
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-        """
-        cursor.execute(
-            query,
-            (
-                user_id,
-                kode_barang.strip(),
-                nama_barang.strip(),
-                kategori,
-                int(jumlah),
-                satuan,
-                float(harga_satuan),
-                kondisi,
-                tanggal_masuk,
-                keterangan.strip(),
-            ),
-        )
+        cur = conn.cursor()
+        cur.execute("""
+            INSERT INTO pesanan (
+                user_id, nama_pemesan, menu_makanan, kategori, jumlah,
+                harga_satuan, total_harga, metode_pembayaran, status_pesanan,
+                alamat_pengiriman, catatan
+            ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+        """, (user_id, nama_pemesan.strip(), menu_makanan.strip(), kategori,
+              int(jumlah), float(harga_satuan), float(harga_satuan) * int(jumlah),
+              metode_pembayaran, status_pesanan, alamat_pengiriman.strip(), catatan.strip()))
         conn.commit()
     finally:
         conn.close()
 
 
-def _logout() -> None:
-    """Menghapus sesi login pengguna dan kembali ke halaman Login."""
-    st.session_state["logged_in"] = False
-    st.session_state["user_id"] = None
-    st.session_state["nama"] = ""
-    st.session_state["username"] = ""
+def _logout():
+    for key in ("logged_in", "user_id", "nama", "username"):
+        st.session_state[key] = False if key == "logged_in" else (None if key == "user_id" else "")
     st.rerun()
 
 
-def _render_dashboard(user_id: int, nama: str) -> None:
-    """Menampilkan halaman Dashboard / Beranda."""
-    db_label = "Supabase (PostgreSQL)" if is_postgres() else "MySQL (Laragon)"
-    st.title("Aplikasi Manajemen Barang")
+def _dashboard(user_id, nama):
+    st.title("Aplikasi Pemesanan Makanan")
     st.subheader(f"Selamat datang, {nama}!")
-    st.write(
-        f"Aplikasi ini membantu Anda mencatat, menyimpan, dan memantau data "
-        f"inventaris barang secara langsung menggunakan database **{db_label}**."
-    )
-
+    st.write(f"Kelola pesanan makanan Anda melalui database **{'Supabase (PostgreSQL)' if is_postgres() else 'MySQL (Laragon)' }**.")
     try:
-        df = get_barang_by_user(user_id)
+        df = get_pesanan_by_user(user_id)
     except DB_ERRORS as exc:
-        st.error(f"Gagal memuat ringkasan data dari database: {exc}")
-        return
+        st.error(f"Gagal memuat pesanan: {exc}"); return
 
-    total_jenis = len(df)
-    total_stok = int(df["jumlah"].sum()) if not df.empty else 0
-    total_nilai = float((df["jumlah"] * df["harga_satuan"]).sum()) if not df.empty else 0.0
-
-    col1, col2, col3 = st.columns(3)
-    col1.metric("Total jenis barang", f"{total_jenis:,}", border=True)
-    col2.metric("Total unit stok", f"{total_stok:,}", border=True)
-    col3.metric("Total nilai inventaris", f"Rp {total_nilai:,.0f}", border=True)
+    total_pesanan = len(df)
+    total_item = int(df["jumlah"].sum()) if not df.empty else 0
+    total_bayar = float(df["total_harga"].sum()) if not df.empty else 0.0
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Total pesanan", f"{total_pesanan:,}", border=True)
+    c2.metric("Total item", f"{total_item:,}", border=True)
+    c3.metric("Total pembayaran", f"Rp {total_bayar:,.0f}", border=True)
 
     with st.container(border=True):
-        st.markdown("**Panduan singkat penggunaan menu:**")
-        st.markdown(
-            "- **Dashboard / Beranda**: Melihat ringkasan inventaris barang Anda.\n"
-            "- **Tambah / Input Data**: Mengisi form barang baru dan menyimpannya ke database.\n"
-            "- **Lihat Data**: Menampilkan seluruh daftar barang yang tersimpan di database.\n"
-            "- **Logout**: Mengakhiri sesi dan kembali ke halaman Login."
-        )
+        st.markdown("**Panduan penggunaan:**")
+        st.markdown("- Buat pesanan baru melalui menu **Pesan Makanan**.\n- Pantau pesanan pada menu **Riwayat Pesanan**.\n- Gunakan Logout untuk mengakhiri sesi.")
 
     if not df.empty:
-        st.subheader("Distribusi stok per kategori")
-        kategori_df = (
-            df.groupby("kategori", as_index=False)["jumlah"]
-            .sum()
-            .rename(columns={"kategori": "Kategori", "jumlah": "Jumlah"})
-        )
-        st.bar_chart(
-            kategori_df,
-            x="Kategori",
-            y="Jumlah",
-            alt="Grafik batang jumlah stok barang berdasarkan kategori",
-        )
+        st.subheader("Pesanan berdasarkan kategori")
+        chart_df = df.groupby("kategori", as_index=False)["jumlah"].sum().rename(columns={"kategori":"Kategori", "jumlah":"Jumlah"})
+        st.bar_chart(chart_df, x="Kategori", y="Jumlah")
 
 
-def _render_tambah_data(user_id: int) -> None:
-    """Menampilkan form Tambah / Input Data dan menyimpan ke database."""
-    st.header("Tambah data barang")
-    st.caption("Isi formulir berikut untuk menambahkan barang baru ke database.")
+def _render_pesan(user_id):
+    st.header("Pesan Makanan")
+    st.caption("Isi formulir untuk membuat pesanan baru.")
+    menu_harga = {
+        "Nasi Goreng Spesial": 25000,
+        "Ayam Geprek": 22000,
+        "Mie Goreng": 18000,
+        "Sate Ayam": 28000,
+        "Soto Ayam": 20000,
+        "Es Teh": 7000,
+        "Es Jeruk": 9000,
+    }
+    with st.form("form_pesanan", clear_on_submit=True):
+        c1, c2 = st.columns(2)
+        with c1:
+            nama = st.text_input("Nama pemesan", max_chars=100)
+            menu = st.selectbox("Menu makanan", list(menu_harga.keys()))
+            kategori = st.selectbox("Kategori", ["Makanan Utama", "Makanan Ringan", "Minuman", "Paket Hemat"])
+            jumlah = st.number_input("Jumlah", min_value=1, step=1, value=1)
+        with c2:
+            harga = st.number_input("Harga satuan (Rp)", min_value=0.0, value=float(menu_harga[menu]), step=1000.0)
+            pembayaran = st.selectbox("Metode pembayaran", ["Tunai", "Transfer Bank", "E-Wallet", "Kartu Debit"])
+            status = st.selectbox("Status pesanan", ["Diproses", "Diterima", "Sedang Dikirim", "Selesai"])
+            alamat = st.text_area("Alamat pengiriman")
+        catatan = st.text_area("Catatan (opsional)")
+        submit = st.form_submit_button("Buat Pesanan", type="primary", width="stretch")
 
-    with st.form("form_tambah_barang", clear_on_submit=True):
-        col1, col2 = st.columns(2)
-        with col1:
-            kode_barang = st.text_input(
-                "Kode barang",
-                placeholder="Contoh: BRG-001",
-                max_chars=30,
-            )
-            nama_barang = st.text_input(
-                "Nama barang",
-                placeholder="Contoh: Laptop ASUS VivoBook",
-                max_chars=120,
-            )
-            kategori = st.selectbox(
-                "Kategori",
-                options=["Elektronik", "Alat Tulis", "Furnitur", "Perlengkapan", "Lainnya"],
-            )
-            jumlah = st.number_input(
-                "Jumlah",
-                min_value=1,
-                step=1,
-                value=1,
-            )
-        with col2:
-            satuan = st.selectbox(
-                "Satuan",
-                options=["Unit", "Pcs", "Box", "Lusin", "Rim", "Set"],
-            )
-            harga_satuan = st.number_input(
-                "Harga satuan (Rp)",
-                min_value=0.0,
-                step=1000.0,
-                value=0.0,
-                format="%.2f",
-            )
-            kondisi = st.selectbox(
-                "Kondisi",
-                options=["Baik", "Rusak Ringan", "Rusak Berat"],
-            )
-            tanggal_masuk = st.date_input(
-                "Tanggal masuk",
-                value=date.today(),
-            )
-
-        keterangan = st.text_area(
-            "Keterangan (opsional)",
-            placeholder="Catatan tambahan mengenai barang...",
-        )
-
-        simpan = st.form_submit_button(
-            "Simpan Data",
-            type="primary",
-            icon=":material/save:",
-            width="stretch",
-        )
-
-    if simpan:
-        if not kode_barang.strip() or not nama_barang.strip():
-            st.warning("Kode barang dan nama barang wajib diisi.")
+    if submit:
+        if not nama.strip() or not alamat.strip():
+            st.warning("Nama pemesan dan alamat pengiriman wajib diisi.")
             return
-
         try:
-            insert_barang(
-                user_id=user_id,
-                kode_barang=kode_barang,
-                nama_barang=nama_barang,
-                kategori=kategori,
-                jumlah=jumlah,
-                satuan=satuan,
-                harga_satuan=harga_satuan,
-                kondisi=kondisi,
-                tanggal_masuk=tanggal_masuk,
-                keterangan=keterangan,
-            )
-            st.success(f"Data barang '{nama_barang.strip()}' berhasil disimpan ke database.")
+            insert_pesanan(user_id, nama, menu, kategori, jumlah, harga,
+                          pembayaran, status, alamat, catatan)
+            st.success(f"Pesanan '{menu}' berhasil dibuat. Total Rp {harga * jumlah:,.0f}.")
         except DB_ERRORS as exc:
-            st.error(f"Gagal menyimpan data ke database: {exc}")
+            st.error(f"Gagal menyimpan pesanan: {exc}")
 
 
-def _render_lihat_data(user_id: int) -> None:
-    """Mengambil dan menampilkan data barang dari database dalam bentuk tabel."""
-    st.header("Lihat data barang")
-    st.caption("Data berikut diambil langsung dari tabel `barang` pada database.")
-
+def _render_riwayat(user_id):
+    st.header("Riwayat Pesanan")
     try:
-        df = get_barang_by_user(user_id)
+        df = get_pesanan_by_user(user_id)
     except DB_ERRORS as exc:
-        st.error(f"Gagal membaca data dari database: {exc}")
-        return
-
+        st.error(f"Gagal membaca pesanan: {exc}"); return
     if df.empty:
-        st.info("Belum ada data barang tersimpan. Silakan tambahkan melalui menu Tambah / Input Data.")
+        st.info("Belum ada pesanan. Silakan buat pesanan melalui menu Pesan Makanan.")
         return
 
-    col_cari, col_kat = st.columns([2, 1])
-    with col_cari:
-        kata_kunci = st.text_input(
-            "Cari kode atau nama barang",
-            placeholder="Ketik kata kunci pencarian...",
-        )
-    with col_kat:
-        daftar_kategori = ["Semua"] + sorted(df["kategori"].unique().tolist())
-        pilih_kategori = st.selectbox("Filter kategori", options=daftar_kategori)
-
-    filtered_df = df.copy()
-    if kata_kunci.strip():
-        mask = (
-            filtered_df["kode_barang"].str.contains(kata_kunci.strip(), case=False, na=False)
-            | filtered_df["nama_barang"].str.contains(kata_kunci.strip(), case=False, na=False)
-        )
-        filtered_df = filtered_df[mask]
-
-    if pilih_kategori != "Semua":
-        filtered_df = filtered_df[filtered_df["kategori"] == pilih_kategori]
-
-    st.write(f"Menampilkan **{len(filtered_df)}** dari **{len(df)}** data barang.")
-
-    st.dataframe(
-        filtered_df,
-        width="stretch",
-        hide_index=True,
-        alt="Tabel daftar barang milik pengguna dari database",
-        column_config={
-            "id_barang": st.column_config.NumberColumn("ID", format="%d"),
-            "kode_barang": st.column_config.TextColumn("Kode Barang"),
-            "nama_barang": st.column_config.TextColumn("Nama Barang"),
-            "kategori": st.column_config.TextColumn("Kategori"),
-            "jumlah": st.column_config.NumberColumn("Jumlah", format="%d"),
-            "satuan": st.column_config.TextColumn("Satuan"),
-            "harga_satuan": st.column_config.NumberColumn("Harga Satuan", format="Rp %,.2f"),
-            "kondisi": st.column_config.TextColumn("Kondisi"),
-            "tanggal_masuk": st.column_config.DateColumn("Tanggal Masuk", format="YYYY-MM-DD"),
-            "keterangan": st.column_config.TextColumn("Keterangan"),
-        },
-    )
+    c1, c2 = st.columns([2, 1])
+    with c1:
+        cari = st.text_input("Cari pesanan", placeholder="Ketik nama atau menu...")
+    with c2:
+        kategori = st.selectbox("Filter kategori", ["Semua"] + sorted(df["kategori"].unique().tolist()))
+    filtered = df.copy()
+    if cari.strip():
+        filtered = filtered[
+            filtered["nama_pemesan"].str.contains(cari, case=False, na=False)
+            | filtered["menu_makanan"].str.contains(cari, case=False, na=False)
+        ]
+    if kategori != "Semua":
+        filtered = filtered[filtered["kategori"] == kategori]
+    st.write(f"Menampilkan **{len(filtered)}** dari **{len(df)}** pesanan.")
+    st.dataframe(filtered, width="stretch", hide_index=True, column_config={
+        "id_pesanan": st.column_config.NumberColumn("ID", format="%d"),
+        "nama_pemesan": st.column_config.TextColumn("Nama Pemesan"),
+        "menu_makanan": st.column_config.TextColumn("Menu"),
+        "kategori": st.column_config.TextColumn("Kategori"),
+        "jumlah": st.column_config.NumberColumn("Jumlah", format="%d"),
+        "harga_satuan": st.column_config.NumberColumn("Harga", format="Rp %,.2f"),
+        "total_harga": st.column_config.NumberColumn("Total", format="Rp %,.2f"),
+        "metode_pembayaran": st.column_config.TextColumn("Pembayaran"),
+        "status_pesanan": st.column_config.TextColumn("Status"),
+        "alamat_pengiriman": st.column_config.TextColumn("Alamat"),
+        "catatan": st.column_config.TextColumn("Catatan"),
+        "tanggal_pesanan": st.column_config.DatetimeColumn("Tanggal", format="YYYY-MM-DD HH:mm"),
+    })
 
 
-def show_menu() -> None:
-    """Menampilkan menu utama aplikasi setelah pengguna berhasil login."""
+def show_menu():
     user_id = st.session_state["user_id"]
     nama = st.session_state["nama"]
     username = st.session_state["username"]
-
     with st.sidebar:
-        st.markdown("### :material/inventory_2: Manajemen Barang")
+        st.markdown("### :material/restaurant: Pemesanan Makanan")
         st.caption(f"Masuk sebagai **{nama}** (`@{username}`)")
         st.divider()
-
-        pilihan_menu = st.radio(
-            "Navigasi menu",
-            options=[
-                "Dashboard / Beranda",
-                "Tambah / Input Data",
-                "Lihat Data",
-            ],
-            label_visibility="collapsed",
-        )
-
+        pilihan = st.radio("Navigasi", ["Dashboard / Beranda", "Pesan Makanan", "Riwayat Pesanan"], label_visibility="collapsed")
         st.divider()
-        if st.button(
-            "Logout",
-            icon=":material/logout:",
-            width="stretch",
-        ):
+        if st.button("Logout", icon=":material/logout:", width="stretch"):
             _logout()
 
-    if pilihan_menu == "Dashboard / Beranda":
-        _render_dashboard(user_id=user_id, nama=nama)
-    elif pilihan_menu == "Tambah / Input Data":
-        _render_tambah_data(user_id=user_id)
-    elif pilihan_menu == "Lihat Data":
-        _render_lihat_data(user_id=user_id)
+    if pilihan == "Dashboard / Beranda":
+        _dashboard(user_id, nama)
+    elif pilihan == "Pesan Makanan":
+        _render_pesan(user_id)
+    else:
+        _render_riwayat(user_id)
