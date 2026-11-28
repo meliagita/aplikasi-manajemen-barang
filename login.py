@@ -12,6 +12,102 @@ st.set_page_config(
 )
 
 
+def apply_theme() -> None:
+    """Mengatur tema gelap atau terang untuk seluruh halaman aplikasi."""
+    if "theme_mode" not in st.session_state:
+        st.session_state.theme_mode = "Terang"
+
+    is_dark = st.session_state.theme_mode == "Gelap"
+
+    colors = (
+        {
+            "background": "#0e1117",
+            "surface": "#1a1f29",
+            "text": "#f7f8fa",
+            "muted": "#b4bcc8",
+            "border": "#303847",
+            "input": "#161b22",
+            "sidebar": "#11151c",
+        }
+        if is_dark
+        else {
+            "background": "#ffffff",
+            "surface": "#f8fafc",
+            "text": "#1f2937",
+            "muted": "#64748b",
+            "border": "#dbe2ea",
+            "input": "#ffffff",
+            "sidebar": "#f3f6f9",
+        }
+    )
+
+    st.markdown(
+        f"""
+        <style>
+        :root {{
+            --theme-bg: {colors["background"]};
+            --theme-surface: {colors["surface"]};
+            --theme-text: {colors["text"]};
+            --theme-muted: {colors["muted"]};
+            --theme-border: {colors["border"]};
+            --theme-input: {colors["input"]};
+            --theme-sidebar: {colors["sidebar"]};
+        }}
+        .stApp, [data-testid="stAppViewContainer"] {{
+            background-color: var(--theme-bg);
+            color: var(--theme-text);
+        }}
+        [data-testid="stHeader"] {{ background: transparent; }}
+        [data-testid="stSidebar"] {{ background-color: var(--theme-sidebar); }}
+        [data-testid="stSidebar"] *,
+        [data-testid="stMain"] *,
+        [data-testid="stAppViewContainer"] * {{ color: inherit; }}
+        [data-testid="stSidebar"] [data-testid="stWidgetLabel"] {{
+            color: var(--theme-text);
+        }}
+        [data-baseweb="input"] > div,
+        [data-baseweb="textarea"] > div,
+        [data-baseweb="select"] > div {{
+            background-color: var(--theme-input) !important;
+            border-color: var(--theme-border) !important;
+        }}
+        [data-testid="stExpander"],
+        [data-testid="stContainer"] {{
+            background-color: var(--theme-surface);
+            border-color: var(--theme-border) !important;
+        }}
+        .stTabs [data-baseweb="tab-list"] {{
+            background-color: var(--theme-surface);
+        }}
+        [data-testid="stDataFrame"] {{
+            border: 1px solid var(--theme-border);
+            border-radius: 8px;
+        }}
+        .stCaption, [data-testid="stCaptionContainer"] {{
+            color: var(--theme-muted) !important;
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_theme_selector(location: str = "sidebar") -> None:
+    """Menampilkan pemilih tema pada sidebar atau bagian atas halaman login."""
+    container = st.sidebar if location == "sidebar" else st
+    with container:
+        selected = container.radio(
+            "Tema tampilan",
+            options=["Terang", "Gelap"],
+            index=0 if st.session_state.theme_mode == "Terang" else 1,
+            horizontal=True,
+            key=f"theme_selector_{location}",
+        )
+        if selected != st.session_state.theme_mode:
+            st.session_state.theme_mode = selected
+            st.rerun()
+
+
 def hash_password(password: str) -> str:
     """Menghasilkan hash password yang aman menggunakan PBKDF2-HMAC-SHA256 dengan salt acak."""
     salt = os.urandom(16)
@@ -39,6 +135,7 @@ def init_session_state() -> None:
         "user_id": None,
         "nama": "",
         "username": "",
+        "theme_mode": "Terang",
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -87,6 +184,10 @@ def authenticate_user(username: str, password: str) -> dict | None:
 
 def show_auth_page() -> None:
     """Menampilkan halaman awal Login dan Register."""
+    _, theme_col, _ = st.columns([1, 2, 1])
+    with theme_col:
+        render_theme_selector(location="main")
+
     _, center_col, _ = st.columns([1, 2, 1])
 
     with center_col:
@@ -181,6 +282,7 @@ def show_auth_page() -> None:
 def main() -> None:
     """Titik masuk utama aplikasi."""
     init_session_state()
+    apply_theme()
 
     try:
         init_database()
